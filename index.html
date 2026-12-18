@@ -182,8 +182,23 @@ function isFirstWeekSplit(monthYm){
   return firstDow>=2&&firstDow<=5;
 }
 
-function getMaxQuota(k){
+/* function getMaxQuota(k){
   if((k>="2026-12-21"&&k<="2026-12-24")||(k>="2026-12-28"&&k<="2026-12-31"))return 17;
+  return MAX_QUOTA;
+} */
+
+  function weekHasHoliday(k){
+  const ws=weekStart(k);
+  const [y,m,d]=ws.split("-").map(Number);
+  for(let i=0;i<5;i++){
+    const dt=new Date(Date.UTC(y,m-1,d+i,12));
+    if(isHoliday(dt.toISOString().slice(0,10)))return true;
+  }
+  return false;
+}
+
+function getMaxQuota(k){
+  if(weekHasHoliday(k))return 17;
   return MAX_QUOTA;
 }
 
