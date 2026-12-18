@@ -109,10 +109,10 @@ input[readonly]{opacity:.8}
 
 <script>
 /* ====== PENGATURAN ====== */
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwKdmALfQ6sPUBJIDo6EJJkqyMlMYN3iGILUO3rDSnB3DnJxj2Ey6wHxU_DAooaEpIXOQ/exec";     // tempel URL Web App Google Apps Script di sini
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwKdmALfQ6sPUBJIDo6EJJkqyMlMYN3iGILUO3rDSnB3DnJxj2Ey6wHxU_DAooaEpIXOQ/exec";
 const MAX_QUOTA  = 15;          // harus sama dengan MAX_QUOTA di Code.gs
 const BULAN_KE_DEPAN = 2;       // harus sama dengan BULAN_KE_DEPAN di Code.gs
-const BASE_WAJIB_MONTH = "2026-11"; // bulan acuan awal kolom Wajib di Data Karyawan (harus sama dengan Code.gs)
+const BASE_WAJIB_MONTH = "2026-11"; // bulan acuan awal kolom Wajib di Data Karyawan
 
 // Daftar Hari Libur Nasional Indonesia (harus sama dengan LIBUR_NASIONAL di Code.gs)
 const HOLIDAYS_ID = {
@@ -182,12 +182,7 @@ function isFirstWeekSplit(monthYm){
   return firstDow>=2&&firstDow<=5;
 }
 
-/* function getMaxQuota(k){
-  if((k>="2026-12-21"&&k<="2026-12-24")||(k>="2026-12-28"&&k<="2026-12-31"))return 17;
-  return MAX_QUOTA;
-} */
-
-  function weekHasHoliday(k){
+function weekHasHoliday(k){
   const ws=weekStart(k);
   const [y,m,d]=ws.split("-").map(Number);
   for(let i=0;i<5;i++){
@@ -198,8 +193,7 @@ function isFirstWeekSplit(monthYm){
 }
 
 function getMaxQuota(k){
-  if(weekHasHoliday(k))return 17;
-  return MAX_QUOTA;
+  return weekHasHoliday(k)?17:MAX_QUOTA;
 }
 
 const DEMO_KARYAWAN = {
@@ -263,7 +257,7 @@ async function fetchJsonRetry(url, opts, retries=2){
     }catch(err){
       clearTimeout(timer);
       lastErr=err.name==="AbortError"?new Error("Server sibuk/timeout, mencoba ulang..."):err;
-      if(attempt<retries)await new Promise(r=>setTimeout(r, 450*(attempt+1)+Math.random()*300));
+      if(attempt<retries)await new Promise(r=>setTimeout(r, 400*(attempt+1)+Math.random()*300));
     }
   }
   throw lastErr;
@@ -374,7 +368,6 @@ function applyProfile(nik,r){
   render();
 }
 
-// Satu request terpadu: memuat kuota bulan + profil NIK (jika NIK sudah diisi)
 async function syncMonthAndNik(){
   const my=ym(), nik=nikVal(), hasNik=NIK_RE.test(nik);
   const seq=++reqSeq;
@@ -390,11 +383,8 @@ async function syncMonthAndNik(){
       if(!j.ok)throw new Error(j.error||"respon tidak valid");
       if(seq!==reqSeq || my!==ym())return;
       if(j.counts)countsByMonth[my]=j.counts;
-      if(hasNik && nik===nikVal()){
-        applyProfile(nik, j);
-      }else{
-        render();
-      }
+      if(hasNik && nik===nikVal())applyProfile(nik, j);
+      else render();
     }
   }catch(e){
     if(seq!==reqSeq)return;
@@ -527,7 +517,6 @@ $("#nik").addEventListener("input",()=>{
 
 $("#submit").onclick=async()=>{
   if(!profile||!complete()||sending)return;
-  // Pastikan seluruh tanggal wajib ikut terkirim sebelum POST
   ensureRequiredSelection();
   const tanggal=[...new Set(sel())].sort();
   sending=true;hideMsg();updatePanel();
@@ -538,7 +527,7 @@ $("#submit").onclick=async()=>{
       const c=demoCounts(ym());
       if(tanggal.some(t=>(c[t]||0)>=getMaxQuota(t)))res={ok:false,error:"Ada tanggal yang kuotanya sudah penuh."};
       else{tanggal.forEach(t=>c[t]=(c[t]||0)+1);demoSaved[ym()+"|"+profile.nik]=tanggal;
-        res={ok:true,message:`Jadwal ${MONTHS[viewM]} tersimpan untuk ${tanggal.length} hari (mode demo).`};}
+        res={ok:true,counts:c,tanggal,message:`Jadwal ${MONTHS[viewM]} tersimpan untuk ${tanggal.length} hari (mode demo).`};}
     }else{
       res=await fetchJsonRetry(SCRIPT_URL,{
         method:"POST",
@@ -553,9 +542,9 @@ $("#submit").onclick=async()=>{
       if(res.counts)countsByMonth[ym()]=res.counts;
     }else{
       showMsg(res.error||"Gagal menyimpan jadwal.","bad");
+      await syncMonthAndNik();
+      selByMonth[ym()]=sel().filter(k=>(counts()[k]||0)<getMaxQuota(k)&&!isHoliday(k));
     }
-    await syncMonthAndNik();
-    if(!res.ok)selByMonth[ym()]=sel().filter(k=>(counts()[k]||0)<getMaxQuota(k)&&!isHoliday(k));
   }catch(e){
     showMsg(`Tidak bisa terhubung ke server (${e.message}). Silakan klik Simpan lagi.`,"bad");
   }
