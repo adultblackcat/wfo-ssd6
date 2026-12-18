@@ -329,13 +329,34 @@ function isLastWeek(w){
 function isFlexibleWeek(w){
   return isFirstSplitWeek(w) || isLastWeek(w);
 }
-function complete(){
+  // Alasan spesifik jika tombol Simpan masih terkunci
+function getBlockReason(){
+  if(loadingProfile) return "Sedang memuat data dari server...";
+  if(sending) return "Sedang menyimpan jadwal...";
+  if(!profile) return "Isi NIK yang terdaftar terlebih dahulu.";
+  if(profile.sudahIsi) return "Jadwal bulan ini sudah tersimpan.";
+  const req=requiredDates();
+  const fullReq=req.filter(k=>effectiveCount(k)>=getMaxQuota(k));
+  if(fullReq.length) return `Kuota hari wajib penuh: ${fullReq.join(", ")}. Hubungi admin.`;
+  const missingReq=req.filter(k=>!sel().includes(k));
+  if(missingReq.length) return `Hari wajib belum terpilih: ${missingReq.join(", ")}.`;
+  const kurang=monthWeeks().filter(w=>need(w)>0&&!isFlexibleWeek(w)&&selectedIn(w).length!==need(w));
+  if(kurang.length){
+    const w=kurang[0];
+    const a=Number(w.eligible[0].slice(8)), b=Number(w.eligible[w.eligible.length-1].slice(8));
+    return `Minggu ${a===b?a:a+"–"+b} ${SHORT[viewM]} belum lengkap (${selectedIn(w).length}/${need(w)} hari).`;
+  }
+  if(sel().length===0) return "Pilih minimal 1 tanggal WFO.";
+  return "";
+}
+const complete = () => !getBlockReason();
+/*function complete(){
   if(!profile||profile.sudahIsi||loadingProfile)return false;
   const ws=monthWeeks().filter(w=>need(w)>0&&!isFlexibleWeek(w));
   const req=requiredDates();
   if(req.some(k=>effectiveCount(k)>=getMaxQuota(k)))return false;
   return sel().length>0&&req.every(k=>sel().includes(k))&&ws.every(w=>selectedIn(w).length===need(w));
-}
+} */
 function trimSelection(){
   monthWeeks().forEach(w=>{
     const r=need(w), arr=selectedIn(w);
@@ -465,9 +486,20 @@ function updatePanel(){
       return `<li class="${n===r?"done":""}"><span>${a===b?a:a+"–"+b} ${SHORT[viewM]}</span><span>${n} dari ${r} hari${n===r?" ✓":""}</span></li>`;
     }).join("");
   }
-  $("#needSub").textContent=sub;
-  $("#submit").disabled=sending||loadingProfile||!complete();
+
+  const reason=getBlockReason();
+  $("#needSub").textContent=(!sending && !loadingProfile && profile && !profile.sudahIsi && reason) ? reason : sub;
+  $("#submit").disabled=!!reason;
   $("#submit").textContent=sending?"Menyimpan...":(loadingProfile?"Memuat data...":`Simpan jadwal ${MONTHS[viewM]}`);
+  $("#submit").title=reason;
+
+ if(!sending && !loadingProfile && profile && !profile.sudahIsi && reason){
+  $("#needSub").textContent = reason;
+}
+  
+/*  $("#needSub").textContent=sub;
+  $("#submit").disabled=sending||loadingProfile||!complete();
+  $("#submit").textContent=sending?"Menyimpan...":(loadingProfile?"Memuat data...":`Simpan jadwal ${MONTHS[viewM]}`);*/
 }
 
 /* ---------- interaksi ---------- */
