@@ -102,6 +102,7 @@ input[readonly]{opacity:.8}
       <ul class="weeks" id="weeks"></ul>
 
       <button class="submit" id="submit" disabled>Simpan jadwal</button>
+      <p class="nikinfo" id="blockReason" style="margin-top:8px;text-align:center"></p>
       <div class="msg" id="msg" role="status" aria-live="polite"></div>
     </section>
   </div>
@@ -329,7 +330,8 @@ function isLastWeek(w){
 function isFlexibleWeek(w){
   return isFirstSplitWeek(w) || isLastWeek(w);
 }
-  // Alasan spesifik jika tombol Simpan masih terkunci
+
+// Alasan spesifik jika tombol Simpan masih terkunci
 function getBlockReason(){
   if(loadingProfile) return "Sedang memuat data dari server...";
   if(sending) return "Sedang menyimpan jadwal...";
@@ -350,13 +352,7 @@ function getBlockReason(){
   return "";
 }
 const complete = () => !getBlockReason();
-/*function complete(){
-  if(!profile||profile.sudahIsi||loadingProfile)return false;
-  const ws=monthWeeks().filter(w=>need(w)>0&&!isFlexibleWeek(w));
-  const req=requiredDates();
-  if(req.some(k=>effectiveCount(k)>=getMaxQuota(k)))return false;
-  return sel().length>0&&req.every(k=>sel().includes(k))&&ws.every(w=>selectedIn(w).length===need(w));
-} */
+
 function trimSelection(){
   monthWeeks().forEach(w=>{
     const r=need(w), arr=selectedIn(w);
@@ -488,18 +484,11 @@ function updatePanel(){
   }
 
   const reason=getBlockReason();
-  $("#needSub").textContent=(!sending && !loadingProfile && profile && !profile.sudahIsi && reason) ? reason : sub;
+  $("#needSub").textContent=sub;
   $("#submit").disabled=!!reason;
   $("#submit").textContent=sending?"Menyimpan...":(loadingProfile?"Memuat data...":`Simpan jadwal ${MONTHS[viewM]}`);
-  $("#submit").title=reason;
-
- if(!sending && !loadingProfile && profile && !profile.sudahIsi && reason){
-  $("#needSub").textContent = reason;
-}
-  
-/*  $("#needSub").textContent=sub;
-  $("#submit").disabled=sending||loadingProfile||!complete();
-  $("#submit").textContent=sending?"Menyimpan...":(loadingProfile?"Memuat data...":`Simpan jadwal ${MONTHS[viewM]}`);*/
+  $("#blockReason").textContent=reason;
+  $("#blockReason").className="nikinfo"+(reason&&!loadingProfile&&!sending?" bad":"");
 }
 
 /* ---------- interaksi ---------- */
