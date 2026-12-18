@@ -84,7 +84,7 @@ input[readonly]{opacity:.8}
       <div class="days" id="days"></div>
       <div class="legend">
         <span><i style="background:var(--ok)"></i>Tersedia</span>
-        <span><i style="background:var(--warn)"></i>Hampir penuh</span>
+        <span><i style="background:var(--warn)"></i>Hampir penuh / Ekstra</span>
         <span><i style="background:var(--full)"></i>Penuh</span>
         <span><i style="background:var(--brand)"></i>Pilihan Anda</span>
       </div>
@@ -275,18 +275,57 @@ const longDate=k=>{const [y,m,d]=k.split("-").map(Number);
 function showMsg(t,type){const m=$("#msg");m.textContent=t;m.className="msg show "+type;}
 function hideMsg(){$("#msg").className="msg";}
 
-/* ---------- aturan per minggu ---------- */
+/* ---------- aturan per minggu + auto +1 overflow ---------- */
+function isFirstSplitWeek(w){
+  const my=ym();
+  return isFirstWeekSplit(my) && w.start===weekStart(my+"-01");
+}
+function isLastWeek(w){
+  const lastDay=keyOf(viewY,viewM,new Date(viewY,viewM+1,0).getDate());
+  return w.start===weekStart(lastDay);
+}
+function isFlexibleWeek(w){
+  return isFirstSplitWeek(w) || isLastWeek(w);
+}
+
 function monthWeeks(){
   const total=new Date(viewY,viewM+1,0).getDate(), map={};
+  const target=profile?profile.hari:2;
   for(let d=1;d<=total;d++){
     if((new Date(viewY,viewM,d).getDay()+6)%7>=5)continue;
     const k=keyOf(viewY,viewM,d), ws=weekStart(k);
-    const w=map[ws]||(map[ws]={start:ws,eligible:[]});
-    if(k>=todayKey && !isHoliday(k) && effectiveCount(k)<getMaxQuota(k))w.eligible.push(k);
+    const w=map[ws]||(map[ws]={start:ws,allWork:[],eligible:[],overflowEligible:[],overflow:false});
+    if(k>=todayKey && !isHoliday(k)){
+      w.allWork.push(k);
+      const used=effectiveCount(k), q=getMaxQuota(k);
+      if(used<q)w.eligible.push(k);
+      else if(used<q+1)w.overflowEligible.push(k);
+    }
   }
-  return Object.values(map);
+  const weeks=Object.values(map);
+  weeks.forEach(w=>{
+    const maxNeed=Math.min(target,w.allWork.length);
+    if(profile && !profile.sudahIsi && !isFlexibleWeek(w) && w.allWork.length>=target && w.eligible.length<maxNeed && w.overflowEligible.length>0){
+      w.overflow=true;
+    }
+  });
+  return weeks;
 }
-const need=w=>profile?Math.min(profile.hari,w.eligible.length):0;
+
+const overflowDaysSet=()=>{
+  const set=new Set();
+  monthWeeks().forEach(w=>{ if(w.overflow) w.overflowEligible.forEach(k=>set.add(k)); });
+  return set;
+};
+
+const need=w=>{
+  if(!profile)return 0;
+  if(w.overflow){
+    const maxNeed=Math.min(profile.hari,w.allWork.length);
+    return Math.min(maxNeed,w.eligible.length+w.overflowEligible.length);
+  }
+  return Math.min(profile.hari,w.eligible.length);
+};
 const selectedIn=w=>sel().filter(k=>weekStart(k)===w.start);
 
 function effectiveWajibDayForDate(k){
@@ -319,19 +358,7 @@ function ensureRequiredSelection(){
   const req=requiredDates(), old=sel().filter(k=>!isHoliday(k));
   selByMonth[ym()]=[...new Set([...req,...old])].sort();
 }
-function isFirstSplitWeek(w){
-  const my=ym();
-  return isFirstWeekSplit(my) && w.start===weekStart(my+"-01");
-}
-function isLastWeek(w){
-  const lastDay=keyOf(viewY,viewM,new Date(viewY,viewM+1,0).getDate());
-  return w.start===weekStart(lastDay);
-}
-function isFlexibleWeek(w){
-  return isFirstSplitWeek(w) || isLastWeek(w);
-}
 
-// Alasan spesifik jika tombol Simpan masih terkunci
 function getBlockReason(){
   if(loadingProfile) return "Sedang memuat data dari server...";
   if(sending) return "Sedang menyimpan jadwal...";
@@ -345,8 +372,10 @@ function getBlockReason(){
   const kurang=monthWeeks().filter(w=>need(w)>0&&!isFlexibleWeek(w)&&selectedIn(w).length!==need(w));
   if(kurang.length){
     const w=kurang[0];
-    const a=Number(w.eligible[0].slice(8)), b=Number(w.eligible[w.eligible.length-1].slice(8));
-    return `Minggu ${a===b?a:a+"–"+b} ${SHORT[viewM]} belum lengkap (${selectedIn(w).length}/${need(w)} hari).`;
+    const base=w.allWork.length?w.allWork:w.eligible;
+    const a=Number(base[0].slice(8)), b=Number(base[base.length-1].slice(8));
+    const note=w.overflow?" (1 slot ekstra dibuka otomatis)":"";
+    return `Minggu ${a===b?a:a+"–"+b} ${SHORT[viewM]} belum lengkap (${selectedIn(w).length}/${need(w)} hari)${note}.`;
   }
   if(sel().length===0) return "Pilih minimal 1 tanggal WFO.";
   return "";
@@ -418,20 +447,24 @@ function render(){
   const idx=viewY*12+viewM;
   $("#prev").disabled=idx<=minMonth; $("#next").disabled=idx>=maxMonth;
   const offset=(new Date(viewY,viewM,1).getDay()+6)%7, total=new Date(viewY,viewM+1,0).getDate(), c=counts(), s=sel();
+  const ovSet=overflowDaysSet();
   let html="";
   for(let i=0;i<offset;i++)html+='<span class="day empty"></span>';
   for(let d=1;d<=total;d++){
     const k=keyOf(viewY,viewM,d), dow=(offset+d-1)%7, quota=getMaxQuota(k);
     const weekend=dow>=5, holiday=getHolidayName(k), past=k<todayKey, used=c[k]||0, full=used>=quota, required=isRequiredDate(k), isSel=s.includes(k)||required;
+    const isOverflow=ovSet.has(k) && !required;
     let cls="", sub="", dis=false;
     if(weekend||past){cls="off";dis=true;}
     else if(holiday){cls="holiday";sub="Libur";dis=true;}
+    else if(isOverflow){cls="warn";sub=`${used}/${quota}+1`;dis=false;}
     else if(full){cls="full";sub="Penuh";dis=true;}
     else{cls=used>=(quota-5)?"warn":"ok";sub=`${used}/${quota}`;}
     if(required){cls="sel";sub=full?"Wajib · Penuh":"Wajib";dis=true;}
     else if(isSel){cls+=" sel";dis=false;}
-    const ariaExtra=holiday?`, Libur Nasional: ${holiday}`:(sub?", terisi "+sub:"");
-    html+=`<button class="day ${cls}" data-k="${k}" ${holiday?`title="${holiday}"`:""} ${dis?"disabled":""} aria-label="${d} ${MONTHS[viewM]}${ariaExtra}" aria-pressed="${isSel}"><b>${d}</b><small>${sub}</small></button>`;
+    const ariaExtra=holiday?`, Libur Nasional: ${holiday}`:(isOverflow?", slot ekstra +1 tersedia":(sub?", terisi "+sub:""));
+    const titleAttr=holiday?`title="${holiday}"`:(isOverflow?'title="Slot tambahan otomatis (+1) agar target 2 hari terpenuhi"':"");
+    html+=`<button class="day ${cls}" data-k="${k}" ${titleAttr} ${dis?"disabled":""} aria-label="${d} ${MONTHS[viewM]}${ariaExtra}" aria-pressed="${isSel}"><b>${d}</b><small>${sub}</small></button>`;
   }
   $("#days").innerHTML=html;
   updatePanel();
@@ -469,17 +502,19 @@ function updatePanel(){
     const ws=monthWeeks().filter(w=>need(w)>0);
     const my=ym();
     const split=isFirstWeekSplit(my);
-    sub=ws.length?(profile.baseWajibDay!==null&&profile.baseWajibDay!==undefined?`Hari wajib otomatis terpilih dan terkunci${split?" (minggu ke-1 mengikuti jadwal wajib bulan lalu dan bersifat fleksibel)":""}; pilih 1 hari tambahan per minggu. Minggu terakhir fleksibel.`:`Pilih 2 hari WFO setiap minggu. ${split?"Minggu pertama dan minggu terakhir":"Minggu terakhir"} bulan fleksibel dan boleh memilih 1 atau 2 hari.`) + " Pilihan baru menggantikan pilihan terlama yang bisa diubah di minggu yang sama.":"Tidak ada tanggal yang bisa dipilih di bulan ini.";
+    sub=ws.length?(profile.baseWajibDay!==null&&profile.baseWajibDay!==undefined?`Hari wajib otomatis terpilih dan terkunci${split?" (minggu ke-1 mengikuti jadwal wajib bulan lalu dan bersifat fleksibel)":""}; pilih 1 hari tambahan per minggu. Minggu terakhir fleksibel.`:`Pilih 2 hari WFO setiap minggu. ${split?"Minggu pertama dan minggu terakhir":"Minggu terakhir"} bulan fleksibel dan boleh memilih 1 atau 2 hari.`) + " Jika hari lain penuh, sistem otomatis membuka 1 slot ekstra.":"Tidak ada tanggal yang bisa dipilih di bulan ini.";
     list.innerHTML=ws.map(w=>{
       const n=selectedIn(w).length, r=need(w);
-      const a=Number(w.eligible[0].slice(8)), b=Number(w.eligible[w.eligible.length-1].slice(8));
+      const base=w.allWork.length?w.allWork:w.eligible;
+      const a=Number(base[0].slice(8)), b=Number(base[base.length-1].slice(8));
+      const ovLabel=w.overflow?" · +1 ekstra":"";
       if(isFirstSplitWeek(w)){
         return `<li class="${n>0?"done":""}"><span>${a===b?a:a+"–"+b} ${SHORT[viewM]} · Minggu ke-1</span><span>${n} hari · fleksibel</span></li>`;
       }
       if(isLastWeek(w)){
         return `<li class="${n>0?"done":""}"><span>${a===b?a:a+"–"+b} ${SHORT[viewM]} · Minggu terakhir</span><span>${n} hari · fleksibel</span></li>`;
       }
-      return `<li class="${n===r?"done":""}"><span>${a===b?a:a+"–"+b} ${SHORT[viewM]}</span><span>${n} dari ${r} hari${n===r?" ✓":""}</span></li>`;
+      return `<li class="${n===r?"done":""}"><span>${a===b?a:a+"–"+b} ${SHORT[viewM]}${ovLabel}</span><span>${n} dari ${r} hari${n===r?" ✓":""}</span></li>`;
     }).join("");
   }
 
@@ -546,7 +581,7 @@ $("#submit").onclick=async()=>{
     if(DEMO){
       await new Promise(r=>setTimeout(r,500));
       const c=demoCounts(ym());
-      if(tanggal.some(t=>(c[t]||0)>=getMaxQuota(t)))res={ok:false,error:"Ada tanggal yang kuotanya sudah penuh."};
+      if(tanggal.some(t=>(c[t]||0)>=getMaxQuota(t)+1))res={ok:false,error:"Ada tanggal yang kuotanya sudah penuh."};
       else{tanggal.forEach(t=>c[t]=(c[t]||0)+1);demoSaved[ym()+"|"+profile.nik]=tanggal;
         res={ok:true,counts:c,tanggal,message:`Jadwal ${MONTHS[viewM]} tersimpan untuk ${tanggal.length} hari (mode demo).`};}
     }else{
@@ -564,7 +599,8 @@ $("#submit").onclick=async()=>{
     }else{
       showMsg(res.error||"Gagal menyimpan jadwal.","bad");
       await syncMonthAndNik();
-      selByMonth[ym()]=sel().filter(k=>(counts()[k]||0)<getMaxQuota(k)&&!isHoliday(k));
+      const ov=overflowDaysSet();
+      selByMonth[ym()]=sel().filter(k=>((counts()[k]||0)<getMaxQuota(k)||ov.has(k))&&!isHoliday(k));
     }
   }catch(e){
     showMsg(`Tidak bisa terhubung ke server (${e.message}). Silakan klik Simpan lagi.`,"bad");
